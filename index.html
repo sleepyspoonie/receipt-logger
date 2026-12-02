@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Receipt Marks</title>
+<style>
+  :root {
+    --plus: #15803d; --minus: #dc2626; --x: #2563eb; --grey: #6b7280;
+    --bg: #f6f6f4; --card: #fff; --line: #e3e3df; --text: #1c1c1a; --muted: #6b6b66;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 18px; margin: 0; }
+  main { max-width: 1200px; margin: 0 auto; padding: 20px; }
+  button, select, input { font: inherit; }
+  button { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button:hover { background: #f0f0ec; }
+  button.primary { background: var(--text); color: #fff; border-color: var(--text); }
+  button.primary:hover { background: #333; }
+  button.small { padding: 3px 9px; font-size: 13px; }
+  .key-status { font-size: 13px; color: var(--muted); margin-right: 10px; }
+
+  .drop { border: 2px dashed #c9c9c3; border-radius: 12px; padding: 28px; text-align: center; background: var(--card); cursor: pointer; }
+  .drop.over { border-color: var(--text); background: #fafaf7; }
+  .drop p { margin: 4px 0; }
+  .drop .hint { color: var(--muted); font-size: 13px; }
+
+  .totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 20px 0 8px; }
+  .total { background: var(--card); border: 1px solid var(--line); border-left: 6px solid; border-radius: 10px; padding: 12px 16px; }
+  .total .sym { font-weight: 700; font-size: 20px; }
+  .total .amt { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .total .cnt { color: var(--muted); font-size: 13px; }
+  .totals-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 30px; margin-bottom: 16px; }
+  .warn { color: #92400e; background: #fef3c7; border-radius: 6px; padding: 3px 10px; font-size: 13px; }
+
+  .photo { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 20px; overflow: hidden; }
+  .photo-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .photo-head .name { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .status { font-size: 13px; color: var(--muted); }
+  .status.err { color: var(--minus); }
+  .photo-body { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .imgwrap { position: relative; border-right: 1px solid var(--line); background: #222; align-self: start; }
+  .imgwrap img { display: block; width: 100%; height: auto; }
+  .imgwrap svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .imgwrap.reading::after { content: "Reading…"; position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.45); color: #fff; font-size: 18px; }
+  rect.box { fill-opacity: .12; stroke-width: 3; cursor: pointer; }
+  rect.box.hl { fill-opacity: .3; stroke-width: 5; }
+  text.tag { font-weight: 700; paint-order: stroke; stroke: #fff; stroke-width: 4px; pointer-events: none; }
+
+  .lines { padding: 10px 12px; }
+  .lines table { width: 100%; border-collapse: collapse; }
+  .lines td { padding: 4px 4px; border-bottom: 1px solid #f0f0ec; vertical-align: middle; }
+  .lines tr.hl td { background: #fafaf2; }
+  .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  .item { font-size: 13px; color: var(--muted); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .price { width: 78px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; text-align: right; font-variant-numeric: tabular-nums; }
+  .price.bad { border-color: var(--grey); background: #f3f4f6; }
+  .mark { padding: 3px 4px; border: 1px solid var(--line); border-radius: 6px; }
+  .del { border: none; background: none; color: var(--muted); font-size: 18px; padding: 0 6px; }
+  .del:hover { color: var(--minus); background: none; }
+  .empty { color: var(--muted); font-size: 14px; padding: 8px 4px; }
+  .lines-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font-size: 13px; color: var(--muted); }
+
+  dialog { border: 1px solid var(--line); border-radius: 12px; padding: 20px; width: min(440px, 92vw); }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  dialog h2 { margin: 0 0 12px; font-size: 17px; }
+  dialog label { display: block; margin: 12px 0 4px; font-size: 14px; }
+  dialog input[type=password], dialog select { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; }
+  dialog .row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; }
+  dialog .note { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+  dialog .btns { display: flex; justify-content: space-between; margin-top: 18px; }
+
+  @media (max-width: 760px) {
+    main { padding: 12px; }
+    .photo-body { grid-template-columns: 1fr; }
+    .imgwrap { border-right: none; border-bottom: 1px solid var(--line); }
+    .totals { gap: 8px; }
+    .total { padding: 8px 10px; }
+    .total .amt { font-size: 20px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Receipt Marks</h1>
+  <div><span class="key-status" id="keyStatus"></span><button id="openSettings">Settings</button></div>
+</header>
+
+<main>
+  <div class="drop" id="drop">
+    <p><strong>Add receipt photos</strong></p>
+    <p class="hint">Tap to choose or take photos, or drop them here. You can add several at once.</p>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+  </div>
+
+  <div class="totals" id="totals"></div>
+  <div class="totals-foot">
+    <span id="warn"></span>
+    <span><button class="small" id="copyTotals">Copy totals</button> <button class="small" id="clearAll">Clear all</button></span>
+  </div>
+
+  <div id="photos"></div>
+</main>
+
+<dialog id="settings">
+  <h2>Settings</h2>
+  <label for="urlInput">Worker address</label>
+  <input type="url" id="urlInput" placeholder="https://receipt-marks.yourname.workers.dev" autocomplete="off">
+  <label for="pwInput">Password</label>
+  <input type="password" id="pwInput" autocomplete="off">
+  <div class="row"><input type="checkbox" id="remember"><label for="remember" style="margin:0">Remember on this device</label></div>
+  <div class="note">The password is only sent to your Worker. If "remember" is off, it's forgotten when you close the tab.</div>
+  <label for="modelSelect">Model</label>
+  <select id="modelSelect">
+    <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (recommended)</option>
+    <option value="claude-opus-5-5">Claude Opus 5.5 (most careful, costs more)</option>
+    <option value="claude-haiku-5-5">Claude Haiku 5.5 (cheapest, less accurate)</option>
+  </select>
+  <div class="btns">
+    <button id="forgetKey">Forget password</button>
+    <span><button id="cancelSettings">Cancel</button> <button class="primary" id="saveSettings">Save</button></span>
+  </div>
+</dialog>
+
+<script>
+(() => {
+  const MARKS = {
+    '+': { name: 'Plus',  sym: '+', color: 'var(--plus)',  hex: '#15803d', pct: 50 },
+    '-': { name: 'Minus', sym: '−', color: 'var(--minus)', hex: '#dc2626', pct: 75 },
+    'star': { name: 'Star', sym: '☆', color: 'var(--x)',  hex: '#2563eb', pct: 100 },
+  };
+  const GREY = '#6b7280';
+  const MAX_EDGE = 1568; // keep images at a size Claude won't resize, so box coordinates line up
+  const STORE_URL = 'receiptMarks.workerUrl';
+  const STORE_PW = 'receiptMarks.password';
+  const STORE_MODEL = 'receiptMarks.model';
+
+  // ---------- storage (wrapped: storage can throw in some browsers) ----------
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+    del(k) { try { localStorage.removeItem(k); } catch {} },
+  };
+  store.del('receiptMarks.apiKey'); // clean up a key saved by the older version of this page
+  let workerUrl = store.get(STORE_URL) || '';
+  let password = store.get(STORE_PW) || '';
+  let model = store.get(STORE_MODEL) || 'claude-sonnet-5-5';
+
+  const $ = (id) => document.getElementById(id);
+  const photos = [];
+  let nextId = 1;
+
+  // ---------- settings ----------
+  const dlg = $('settings');
+  const ready = () => !!(workerUrl && password);
+  function refreshKeyStatus() {
+    $('keyStatus').textContent = !ready() ? 'Not set up' : (store.get(STORE_PW) ? 'Ready' : 'Ready for this tab');
+  }
+  function openSettings() {
+    $('urlInput').value = workerUrl;
+    $('pwInput').value = password;
+    $('remember').checked = !!store.get(STORE_PW) || !password;
+    $('modelSelect').value = model;
+    dlg.showModal();
+    (workerUrl ? $('pwInput') : $('urlInput')).focus();
+  }
+  $('openSettings').onclick = openSettings;
+  $('cancelSettings').onclick = () => dlg.close();
+  $('saveSettings').onclick = () => {
+    workerUrl = $('urlInput').value.trim();
+    if (workerUrl && !/^https?:\/\//.test(workerUrl)) workerUrl = 'https://' + workerUrl;
+    password = $('pwInput').value;
+    model = $('modelSelect').value;
+    store.set(STORE_MODEL, model);
+    if (workerUrl) store.set(STORE_URL, workerUrl); else store.del(STORE_URL);
+    if (password && $('remember').checked) store.set(STORE_PW, password); else store.del(STORE_PW);
+    dlg.close();
+    refreshKeyStatus();
+    photos.filter(p => p.status === 'needs-key').forEach(readPhoto);
+  };
+  $('forgetKey').onclick = () => {
+    password = ''; store.del(STORE_PW); $('pwInput').value = '';
+    dlg.close(); refreshKeyStatus();
+  };
+  refreshKeyStatus();
+
+  // ---------- adding photos ----------
+  const drop = $('drop'), fileInput = $('file');
+  drop.onclick = () => fileInput.click();
+  fileInput.onchange = () => { addFiles(fileInput.files); fileInput.value = ''; };
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); };
+
+  async function addFiles(fileList) {
+    const files = Array.from(fileList); // copy first: clearing the file input empties the original list
+    for (const file of files) {
+      if (!file.type.startsWith('image/')) continue;
+      const photo = { id: nextId++, name: file.name, status: 'loading', lines: [], error: '' };
+      photos.push(photo);
+      renderPhoto(photo);
+      try {
+        Object.assign(photo, await shrinkImage(file));
+      } catch (e) {
+        photo.status = 'error'; photo.error = "Couldn't open this image. Try a JPEG or PNG.";
+        renderPhoto(photo); continue;
+      }
+      readPhoto(photo);
+    }
+  }
+
+  async function shrinkImage(file) {
+    let src;
+    try { src = await createImageBitmap(file); } // respects phone photo rotation
+    catch {
+      src = await new Promise((res, rej) => {
+        const img = new Image(); img.onload = () => res(img); img.onerror = rej;
+        img.src = URL.createObjectURL(file);
+      });
+    }
+    const sw = src.width, sh = src.height;
+    const scale = Math.min(1, MAX_EDGE / Math.max(sw, sh));
+    const w = Math.round(sw * scale), h = Math.round(sh * scale);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(src, 0, 0, w, h);
+    const dataUrl = c.toDataURL('image/jpeg', 0.9);
+    return { dataUrl, w, h };
+  }
+
+  // ---------- talking to Claude (through your Worker) ----------
+  async function readPhoto(photo) {
+    if (!ready()) {
+      photo.status = 'needs-key'; renderPhoto(photo);
+      if (!dlg.open) openSettings();
+      return;
+    }
+    photo.status = 'reading'; photo.error = ''; renderPhoto(photo);
+    try {
+      const res = await fetch(workerUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-app-password': password },
+        body: JSON.stringify({ image: photo.dataUrl.split(',')[1], width: photo.w, height: photo.h, model }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error?.message || `The Worker returned an error (${res.status}).`);
+      if (!Array.isArray(data.lines)) throw new Error('Claude did not return any lines. Try reading it again.');
+      photo.lines = data.lines.map(l => makeLine(l, photo));
+      photo.status = 'done';
+    } catch (e) {
+      photo.status = 'error';
+      photo.error = e instanceof TypeError ? "Couldn't reach your Worker. Check the address in Settings and your connection." : e.message;
+    }
+    renderPhoto(photo);
+  }
+
+  function makeLine(l, photo) {
+    const b = l.box || {};
+    let box = null;
+    if ([b.left, b.top, b.right, b.bottom].every(Number.isFinite)) {
+      const clampX = v => Math.max(0, Math.min(photo.w, v));
+      const clampY = v => Math.max(0, Math.min(photo.h, v));
+      const x1 = clampX(Math.min(b.left, b.right)), x2 = clampX(Math.max(b.left, b.right));
+      const y1 = clampY(Math.min(b.top, b.bottom)), y2 = clampY(Math.max(b.top, b.bottom));
+      if (x2 - x1 > 2 && y2 - y1 > 2) box = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+    }
+    return {
+      id: nextId++,
+      item: l.item || '',
+      priceText: (l.price || '').trim(),
+      readable: l.price_readable !== false,
+      mark: MARKS[l.mark] ? l.mark : '-',
+      box,
+    };
+  }
+
+  // ---------- money ----------
+  function cents(text) {
+    const m = String(text).replace(/\s/g, '').replace(/^\$/, '').match(/^(\d+)(?:[.,](\d{1,2}))?$/);
+    if (!m) return null;
+    return parseInt(m[1], 10) * 100 + (m[2] ? parseInt(m[2].padEnd(2, '0'), 10) : 0);
+  }
+  const fmt = (c) => '$' + (c / 100).toFixed(2);
+  const applyPct = (c, pct) => Math.round(c * pct / 100); // percentage applied to the bucket's sum, rounded to the cent
+  const lineCents = (l) => (l.readable ? cents(l.priceText) : null);
+  const lineColor = (l) => (lineCents(l) === null ? GREY : MARKS[l.mark].hex);
+
+  // ---------- rendering ----------
+  const svgNS = 'http://www.w3.org/2000/svg';
+
+  function renderPhoto(photo) {
+    let el = document.getElementById('photo-' + photo.id);
+    if (!el) {
+      el = document.createElement('section');
+      el.className = 'photo'; el.id = 'photo-' + photo.id;
+      $('photos').append(el);
+    }
+    const statusText = {
+      loading: 'Opening…', reading: 'Reading…', 'needs-key': 'Waiting for settings',
+      error: photo.error, done: `${photo.lines.length} marked line${photo.lines.length === 1 ? '' : 's'}`,
+    }[photo.status];
+
+    el.innerHTML = `
+      <div class="photo-head">
+        <span class="name"></span>
+        <span class="status ${photo.status === 'error' ? 'err' : ''}"></span>
+        <button class="small" data-act="reread" ${photo.status === 'reading' || !photo.dataUrl ? 'disabled' : ''}>Read again</button>
+        <button class="small" data-act="remove">Remove</button>
+      </div>
+      <div class="photo-body">
+        <div class="imgwrap ${photo.status === 'reading' ? 'reading' : ''}"></div>
+        <div class="lines"></div>
+      </div>`;
+    el.querySelector('.name').textContent = photo.name;
+    el.querySelector('.status').textContent = statusText;
+    el.querySelector('[data-act=reread]').onclick = () => readPhoto(photo);
+    el.querySelector('[data-act=remove]').onclick = () => {
+      photos.splice(photos.indexOf(photo), 1); el.remove(); updateTotals();
+    };
+
+    const wrap = el.querySelector('.imgwrap');
+    if (photo.dataUrl) {
+      const img = document.createElement('img'); img.src = photo.dataUrl; img.alt = photo.name;
+      wrap.appendChild(img);
+      const svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('viewBox', `0 0 ${photo.w} ${photo.h}`);
+      svg.setAttribute('preserveAspectRatio', 'none');
+      const fs = Math.round(Math.max(photo.w, photo.h) * 0.018);
+      for (const line of photo.lines) {
+        if (!line.box) continue;
+        const r = document.createElementNS(svgNS, 'rect');
+        r.setAttribute('class', 'box'); r.id = 'box-' + line.id;
+        r.setAttribute('x', line.box.x); r.setAttribute('y', line.box.y);
+        r.setAttribute('width', line.box.w); r.setAttribute('height', line.box.h);
+        r.setAttribute('rx', 4); r.setAttribute('vector-effect', 'non-scaling-stroke');
+        r.onmouseenter = () => highlight(line, true);
+        r.onmouseleave = () => highlight(line, false);
+        r.onclick = () => {
+          const input = document.querySelector(`#row-${line.id} .price`);
+          if (input) { input.scrollIntoView({ block: 'center', behavior: 'smooth' }); input.focus(); input.select(); }
+        };
+        const t = document.createElementNS(svgNS, 'text');
+        t.setAttribute('class', 'tag'); t.id = 'tag-' + line.id;
+        t.setAttribute('font-size', fs);
+        const tx = line.box.x + line.box.w + fs * 0.3;
+        const fitsRight = tx + fs * 3.2 < photo.w;
+        t.setAttribute('x', fitsRight ? tx : line.box.x + line.box.w - fs * 0.3);
+        t.setAttribute('text-anchor', fitsRight ? 'start' : 'end');
+        t.setAttribute('y', fitsRight ? line.box.y + line.box.h / 2 + fs * 0.35 : line.box.y - fs * 0.3);
+        svg.append(r, t);
+      }
+      wrap.appendChild(svg);
+    }
+
+    const linesEl = el.querySelector('.lines');
+    if (photo.status === 'done') {
+      if (!photo.lines.length) linesEl.innerHTML = `<div class="empty">No marked lines found.</div>`;
+      else {
+        const table = document.createElement('table');
+        for (const line of photo.lines) table.appendChild(lineRow(photo, line));
+        linesEl.appendChild(table);
+      }
+      const foot = document.createElement('div'); foot.className = 'lines-foot';
+      foot.innerHTML = `<button class="small">+ Add a line it missed</button><span></span>`;
+      foot.querySelector('button').onclick = () => {
+        const line = { id: nextId++, item: '', priceText: '', readable: true, mark: '+', box: null };
+        photo.lines.push(line); renderPhoto(photo);
+        document.querySelector(`#row-${line.id} .price`)?.focus();
+      };
+      linesEl.appendChild(foot);
+    } else if (photo.status === 'needs-key') {
+      linesEl.innerHTML = `<div class="empty">Add your Worker address and password in Settings and this photo will be read.</div>`;
+    }
+
+    photo.lines.forEach(l => paintLine(l));
+    updateTotals();
+  }
+
+  function lineRow(photo, line) {
+    const tr = document.createElement('tr'); tr.id = 'row-' + line.id;
+    tr.innerHTML = `
+      <td><span class="sw"></span></td>
+      <td class="item"></td>
+      <td><input class="price" inputmode="decimal" placeholder="price"></td>
+      <td><select class="mark">${Object.entries(MARKS).map(([k, m]) => `<option value="${k}">${m.sym}</option>`).join('')}</select></td>
+      <td><button class="del" title="Remove this line">×</button></td>`;
+    tr.querySelector('.item').textContent = line.item || (line.box ? '' : '(added by hand)');
+    tr.querySelector('.item').title = line.item;
+    const input = tr.querySelector('.price');
+    input.value = line.priceText;
+    input.oninput = () => { line.priceText = input.value; line.readable = true; paintLine(line); updateTotals(); };
+    const sel = tr.querySelector('.mark');
+    sel.value = line.mark;
+    sel.onchange = () => { line.mark = sel.value; paintLine(line); updateTotals(); };
+    tr.querySelector('.del').onclick = () => { photo.lines.splice(photo.lines.indexOf(line), 1); renderPhoto(photo); };
+    tr.onmouseenter = () => highlight(line, true);
+    tr.onmouseleave = () => highlight(line, false);
+    return tr;
+  }
+
+  function paintLine(line) {
+    const color = lineColor(line);
+    const c = lineCents(line);
+    const r = document.getElementById('box-' + line.id);
+    if (r) { r.setAttribute('fill', color); r.setAttribute('stroke', color); }
+    const t = document.getElementById('tag-' + line.id);
+    if (t) { t.setAttribute('fill', color); t.textContent = c === null ? '?' : (c / 100).toFixed(2); }
+    const row = document.getElementById('row-' + line.id);
+    if (row) {
+      row.querySelector('.sw').style.background = color;
+      row.querySelector('.price').classList.toggle('bad', c === null);
+    }
+  }
+
+  function highlight(line, on) {
+    document.getElementById('box-' + line.id)?.classList.toggle('hl', on);
+    document.getElementById('row-' + line.id)?.classList.toggle('hl', on);
+  }
+
+  function computeTotals() {
+    const t = Object.fromEntries(Object.keys(MARKS).map(k => [k, { c: 0, n: 0 }]));
+    let unresolved = 0;
+    for (const p of photos) for (const l of p.lines) {
+      const c = lineCents(l);
+      if (c === null) { unresolved++; continue; }
+      t[l.mark].c += c; t[l.mark].n++;
+    }
+    return { t, unresolved };
+  }
+
+  function updateTotals() {
+    const { t, unresolved } = computeTotals();
+    $('totals').innerHTML = Object.entries(MARKS).map(([k, m]) => `
+      <div class="total" style="border-left-color:${m.color}">
+        <div><span class="sym" style="color:${m.color}">${m.sym}</span> ${m.name}</div>
+        <div class="amt">${fmt(applyPct(t[k].c, m.pct))}</div>
+        <div class="cnt">${m.pct}% of ${fmt(t[k].c)} · ${t[k].n} line${t[k].n === 1 ? '' : 's'}</div>
+      </div>`).join('');
+    const reading = photos.filter(p => p.status === 'reading' || p.status === 'loading').length;
+    const parts = [];
+    if (unresolved) parts.push(`${unresolved} grey line${unresolved === 1 ? '' : 's'} need${unresolved === 1 ? 's' : ''} a price and ${unresolved === 1 ? "isn't" : "aren't"} counted yet`);
+    if (reading) parts.push(`still reading ${reading} photo${reading === 1 ? '' : 's'}`);
+    $('warn').innerHTML = parts.length ? `<span class="warn"></span>` : '';
+    if (parts.length) $('warn').firstChild.textContent = parts.join(' · ');
+  }
+
+  $('copyTotals').onclick = async () => {
+    const { t } = computeTotals();
+    const text = Object.entries(MARKS).map(([k, m]) => `${m.sym} ${fmt(applyPct(t[k].c, m.pct))} (${m.pct}% of ${fmt(t[k].c)})`).join('\n');
+    try { await navigator.clipboard.writeText(text); $('copyTotals').textContent = 'Copied'; }
+    catch { $('copyTotals').textContent = "Couldn't copy"; }
+    setTimeout(() => ($('copyTotals').textContent = 'Copy totals'), 1500);
+  };
+  $('clearAll').onclick = () => { photos.length = 0; $('photos').innerHTML = ''; updateTotals(); };
+
+  updateTotals();
+})();
+</script>
+</body>
+</html>
