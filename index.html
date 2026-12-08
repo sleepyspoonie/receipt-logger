@@ -72,7 +72,45 @@
   dialog .note { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
   dialog .btns { display: flex; justify-content: space-between; margin-top: 18px; }
 
+  nav.tabs { display: flex; gap: 6px; max-width: 1200px; margin: 16px auto 0; padding: 0 20px; }
+  nav.tabs button.on { background: var(--text); color: #fff; border-color: var(--text); }
+  .save-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+  .save-bar input[type=month] { padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
+  .save-note { color: var(--muted); }
+  .save-note.ok { color: var(--plus); }
+  .save-note.err { color: var(--minus); }
+  .log-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .log-head h2 { margin: 0; font-size: 17px; }
+  .log table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .log th, .log td { padding: 10px 12px; text-align: right; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .log th { font-size: 13px; color: var(--muted); font-weight: 600; }
+  .log th:first-child, .log td:first-child { text-align: left; }
+  .log tr.month { cursor: pointer; }
+  .log tr.month:hover td { background: #fafaf7; }
+  .log tr.month td:first-child::before { content: "▸ "; color: var(--muted); }
+  .log tr.month.open td:first-child::before { content: "▾ "; }
+  .log .raw { display: block; font-size: 12px; color: var(--muted); }
+  .log tr.detail td { background: #fafaf7; padding: 4px 12px 10px; text-align: left; }
+  .log .rcpt { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px dashed var(--line); font-size: 14px; }
+  .log .rcpt:last-child { border-bottom: none; }
+  .log .rcpt .grow { flex: 1; }
+  .log .rcpt .sums { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+  .balance { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin: 0 0 16px; max-width: 420px; }
+  .balance table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .balance td { padding: 3px 0; }
+  .balance td:last-child { text-align: right; }
+  .balance td small { color: var(--muted); }
+  .balance tr.sub td { border-top: 1px solid var(--line); padding-top: 6px; }
+  .balance tr.result td { border-top: 2px solid var(--text); padding-top: 8px; font-weight: 700; font-size: 18px; }
+  .balance .bal-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
+  .log .balance { margin: 8px 0 6px; }
+
   @media (max-width: 760px) {
+    nav.tabs { padding: 0 12px; margin-top: 12px; }
+    .log th, .log td { padding: 8px 6px; font-size: 14px; }
+    .log .raw { font-size: 11px; white-space: nowrap; }
+    .log .rcpt { flex-wrap: wrap; gap: 4px 10px; }
     main { padding: 12px; }
     .photo-body { grid-template-columns: 1fr; }
     .imgwrap { border-right: none; border-bottom: 1px solid var(--line); }
@@ -88,7 +126,9 @@
   <div><span class="key-status" id="keyStatus"></span><button id="openSettings">Settings</button></div>
 </header>
 
-<main>
+<nav class="tabs"><button id="tabReceipts" class="on">Receipts</button><button id="tabLog">Log</button></nav>
+
+<main id="receiptsView">
   <div class="drop" id="drop">
     <p><strong>Add receipt photos</strong></p>
     <p class="hint">Tap to choose or take photos, or drop them here. You can add several at once.</p>
@@ -98,10 +138,16 @@
   <div class="totals" id="totals"></div>
   <div class="totals-foot">
     <span id="warn"></span>
-    <span><button class="small" id="copyTotals">Copy totals</button> <button class="small" id="clearAll">Clear all</button></span>
+    <span><button class="small primary" id="genBalance">Generate payment balance</button> <button class="small" id="copyTotals">Copy totals</button> <button class="small" id="clearAll">Clear all</button></span>
   </div>
+  <div id="balanceOut"></div>
 
   <div id="photos"></div>
+</main>
+
+<main id="logView" hidden>
+  <div class="log-head"><h2>Month by month</h2><button class="small" id="refreshLog">Refresh</button></div>
+  <div class="log" id="logBody"></div>
 </main>
 
 <dialog id="settings">
@@ -132,6 +178,9 @@
     'star': { name: 'Star', sym: '☆', color: 'var(--x)',  hex: '#2563eb', pct: 100 },
   };
   const GREY = '#6b7280';
+  // Payment balance: all pools added together, minus half of $87, plus $1,434.60 (amounts in cents)
+  const BALANCE_SUBTRACT = 8700 / 2;
+  const BALANCE_ADD = 143460;
   const MAX_EDGE = 1568; // keep images at a size Claude won't resize, so box coordinates line up
   const STORE_URL = 'receiptMarks.workerUrl';
   const STORE_PW = 'receiptMarks.password';
@@ -198,7 +247,8 @@
     const files = Array.from(fileList); // copy first: clearing the file input empties the original list
     for (const file of files) {
       if (!file.type.startsWith('image/')) continue;
-      const photo = { id: nextId++, name: file.name, status: 'loading', lines: [], error: '' };
+      const photo = { id: nextId++, name: file.name, status: 'loading', lines: [], error: '',
+        month: thisMonth(), date: '', store: '', entryId: null, dirty: true, saving: false, saveMsg: '' };
       photos.push(photo);
       renderPhoto(photo);
       try {
@@ -229,7 +279,30 @@
     return { dataUrl, w, h };
   }
 
-  // ---------- talking to Claude (through your Worker) ----------
+  // ---------- talking to your Worker ----------
+  const base = () => workerUrl.replace(/\/+$/, '');
+  async function api(method, path, body) {
+    let res;
+    try {
+      res = await fetch(base() + path, {
+        method,
+        headers: { 'content-type': 'application/json', 'x-app-password': password },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch { throw new Error("Couldn't reach your Worker. Check the address in Settings and your connection."); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error?.message || `The Worker returned an error (${res.status}).`);
+    return data;
+  }
+  function thisMonth() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+  function monthLabel(ym) {
+    const [y, m] = ym.split('-').map(Number);
+    return new Date(y, m - 1, 1).toLocaleString(undefined, { month: 'long', year: 'numeric' });
+  }
+
   async function readPhoto(photo) {
     if (!ready()) {
       photo.status = 'needs-key'; renderPhoto(photo);
@@ -238,7 +311,7 @@
     }
     photo.status = 'reading'; photo.error = ''; renderPhoto(photo);
     try {
-      const res = await fetch(workerUrl, {
+      const res = await fetch(base() + '/', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-app-password': password },
         body: JSON.stringify({ image: photo.dataUrl.split(',')[1], width: photo.w, height: photo.h, model }),
@@ -247,6 +320,10 @@
       if (!res.ok) throw new Error(data?.error?.message || `The Worker returned an error (${res.status}).`);
       if (!Array.isArray(data.lines)) throw new Error('Claude did not return any lines. Try reading it again.');
       photo.lines = data.lines.map(l => makeLine(l, photo));
+      photo.date = data.date || '';
+      photo.store = data.store || '';
+      if (photo.date) photo.month = photo.date.slice(0, 7);
+      photo.dirty = true; photo.saveMsg = '';
       photo.status = 'done';
     } catch (e) {
       photo.status = 'error';
@@ -281,7 +358,7 @@
     if (!m) return null;
     return parseInt(m[1], 10) * 100 + (m[2] ? parseInt(m[2].padEnd(2, '0'), 10) : 0);
   }
-  const fmt = (c) => '$' + (c / 100).toFixed(2);
+  const fmt = (c) => (c < 0 ? '−' : '') + '$' + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const applyPct = (c, pct) => Math.round(c * pct / 100); // percentage applied to the bucket's sum, rounded to the cent
   const lineCents = (l) => (l.readable ? cents(l.priceText) : null);
   const lineColor = (l) => (lineCents(l) === null ? GREY : MARKS[l.mark].hex);
@@ -312,7 +389,7 @@
         <div class="imgwrap ${photo.status === 'reading' ? 'reading' : ''}"></div>
         <div class="lines"></div>
       </div>`;
-    el.querySelector('.name').textContent = photo.name;
+    el.querySelector('.name').textContent = photo.store ? `${photo.store}${photo.date ? ' · ' + photo.date : ''}` : photo.name;
     el.querySelector('.status').textContent = statusText;
     el.querySelector('[data-act=reread]').onclick = () => readPhoto(photo);
     el.querySelector('[data-act=remove]').onclick = () => {
@@ -365,15 +442,24 @@
       foot.innerHTML = `<button class="small">+ Add a line it missed</button><span></span>`;
       foot.querySelector('button').onclick = () => {
         const line = { id: nextId++, item: '', priceText: '', readable: true, mark: '+', box: null };
-        photo.lines.push(line); renderPhoto(photo);
+        photo.lines.push(line); photo.dirty = true; renderPhoto(photo);
         document.querySelector(`#row-${line.id} .price`)?.focus();
       };
       linesEl.appendChild(foot);
+
+      const bar = document.createElement('div'); bar.className = 'save-bar';
+      bar.innerHTML = `<label>Month <input type="month"></label><button class="small primary">Save to log</button><span class="save-note"></span>`;
+      const monthInput = bar.querySelector('input');
+      monthInput.value = photo.month;
+      monthInput.onchange = () => { if (monthInput.value) { photo.month = monthInput.value; markDirty(photo); } };
+      bar.querySelector('button').onclick = () => saveToLog(photo);
+      linesEl.appendChild(bar);
     } else if (photo.status === 'needs-key') {
       linesEl.innerHTML = `<div class="empty">Add your Worker address and password in Settings and this photo will be read.</div>`;
     }
 
     photo.lines.forEach(l => paintLine(l));
+    updateSaveBar(photo);
     updateTotals();
   }
 
@@ -389,11 +475,11 @@
     tr.querySelector('.item').title = line.item;
     const input = tr.querySelector('.price');
     input.value = line.priceText;
-    input.oninput = () => { line.priceText = input.value; line.readable = true; paintLine(line); updateTotals(); };
+    input.oninput = () => { line.priceText = input.value; line.readable = true; paintLine(line); markDirty(photo); updateTotals(); };
     const sel = tr.querySelector('.mark');
     sel.value = line.mark;
-    sel.onchange = () => { line.mark = sel.value; paintLine(line); updateTotals(); };
-    tr.querySelector('.del').onclick = () => { photo.lines.splice(photo.lines.indexOf(line), 1); renderPhoto(photo); };
+    sel.onchange = () => { line.mark = sel.value; paintLine(line); markDirty(photo); updateTotals(); };
+    tr.querySelector('.del').onclick = () => { photo.lines.splice(photo.lines.indexOf(line), 1); photo.dirty = true; renderPhoto(photo); };
     tr.onmouseenter = () => highlight(line, true);
     tr.onmouseleave = () => highlight(line, false);
     return tr;
@@ -443,7 +529,48 @@
     if (reading) parts.push(`still reading ${reading} photo${reading === 1 ? '' : 's'}`);
     $('warn').innerHTML = parts.length ? `<span class="warn"></span>` : '';
     if (parts.length) $('warn').firstChild.textContent = parts.join(' · ');
+    if (typeof renderReceiptsBalance === 'function') renderReceiptsBalance();
   }
+
+  // ---------- payment balance ----------
+  // rawByMark: { '+': cents, '-': cents, 'star': cents } before percentages
+  function paymentBalance(rawByMark) {
+    const pools = Object.entries(MARKS).map(([k, m]) => ({ k, m, raw: rawByMark[k] || 0, cents: applyPct(rawByMark[k] || 0, m.pct) }));
+    const sum = pools.reduce((a, p) => a + p.cents, 0);
+    return { pools, sum, balance: sum - BALANCE_SUBTRACT + BALANCE_ADD };
+  }
+
+  function balanceBox(rawByMark, title) {
+    const b = paymentBalance(rawByMark);
+    const box = document.createElement('div'); box.className = 'balance';
+    box.innerHTML = `<table>
+      ${b.pools.map(p => `<tr><td><span style="color:${p.m.color};font-weight:700">${p.m.sym}</span> pool <small>(${p.m.pct}% of ${fmt(p.raw)})</small></td><td>${fmt(p.cents)}</td></tr>`).join('')}
+      <tr class="sub"><td>All pools</td><td>${fmt(b.sum)}</td></tr>
+      <tr><td>Minus half of $87.00</td><td>−${fmt(BALANCE_SUBTRACT)}</td></tr>
+      <tr><td>Plus</td><td>+${fmt(BALANCE_ADD)}</td></tr>
+      <tr class="result"><td>Payment balance</td><td>${fmt(b.balance)}</td></tr>
+    </table><div class="bal-foot"><button class="small">Copy</button></div>`;
+    const btn = box.querySelector('button');
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      const text = [title ? `Payment balance: ${title}` : 'Payment balance',
+        ...b.pools.map(p => `${p.m.sym} pool ${fmt(p.cents)} (${p.m.pct}% of ${fmt(p.raw)})`),
+        `All pools ${fmt(b.sum)}`, `Minus half of $87.00: −${fmt(BALANCE_SUBTRACT)}`, `Plus ${fmt(BALANCE_ADD)}`,
+        `Balance ${fmt(b.balance)}`].join('\n');
+      try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; } catch { btn.textContent = "Couldn't copy"; }
+      setTimeout(() => (btn.textContent = 'Copy'), 1500);
+    };
+    return box;
+  }
+
+  let balanceShown = false;
+  function renderReceiptsBalance() {
+    const out = $('balanceOut'); out.innerHTML = '';
+    if (!balanceShown) return;
+    const { t } = computeTotals();
+    out.appendChild(balanceBox(Object.fromEntries(Object.keys(MARKS).map(k => [k, t[k].c]))));
+  }
+  $('genBalance').onclick = () => { balanceShown = !balanceShown; $('genBalance').textContent = balanceShown ? 'Hide payment balance' : 'Generate payment balance'; renderReceiptsBalance(); };
 
   $('copyTotals').onclick = async () => {
     const { t } = computeTotals();
@@ -453,6 +580,123 @@
     setTimeout(() => ($('copyTotals').textContent = 'Copy totals'), 1500);
   };
   $('clearAll').onclick = () => { photos.length = 0; $('photos').innerHTML = ''; updateTotals(); };
+
+  // ---------- saving to the log ----------
+  function markDirty(photo) { photo.dirty = true; photo.saveMsg = ''; updateSaveBar(photo); }
+
+  function updateSaveBar(photo) {
+    const bar = document.querySelector(`#photo-${photo.id} .save-bar`);
+    if (!bar) return;
+    const btn = bar.querySelector('button'), note = bar.querySelector('.save-note');
+    const grey = photo.lines.filter(l => lineCents(l) === null).length;
+    btn.textContent = photo.saving ? 'Saving…' : photo.entryId ? (photo.dirty ? 'Update log' : 'Saved') : 'Save to log';
+    btn.disabled = photo.saving || grey > 0 || (photo.entryId && !photo.dirty);
+    note.className = 'save-note';
+    if (grey) note.textContent = `Fix the grey line${grey === 1 ? '' : 's'} before saving.`;
+    else if (photo.saveMsg) { note.textContent = photo.saveMsg; note.classList.add('err'); }
+    else if (photo.entryId && !photo.dirty) { note.textContent = `Saved to ${monthLabel(photo.month)}`; note.classList.add('ok'); }
+    else if (photo.entryId) note.textContent = 'Changed since saving.';
+    else note.textContent = '';
+  }
+
+  async function saveToLog(photo) {
+    if (photo.lines.some(l => lineCents(l) === null)) return;
+    const id = photo.entryId || (Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8));
+    photo.saving = true; photo.saveMsg = ''; updateSaveBar(photo);
+    try {
+      const data = await api('PUT', '/log/' + id, {
+        month: photo.month, date: photo.date, store: photo.store,
+        lines: photo.lines.map(l => ({ item: l.item, cents: lineCents(l), mark: l.mark })),
+      });
+      photo.entryId = id; photo.dirty = false;
+      logEntries = data.entries; renderLog();
+    } catch (e) {
+      photo.saveMsg = e.message;
+    }
+    photo.saving = false; updateSaveBar(photo);
+  }
+
+  // ---------- the log ----------
+  let logEntries = null, logError = '';
+  const openMonths = new Set(), balanceMonths = new Set();
+
+  function showTab(which) {
+    $('receiptsView').hidden = which !== 'receipts';
+    $('logView').hidden = which !== 'log';
+    $('tabReceipts').classList.toggle('on', which === 'receipts');
+    $('tabLog').classList.toggle('on', which === 'log');
+    if (which === 'log') loadLog();
+  }
+  $('tabReceipts').onclick = () => showTab('receipts');
+  $('tabLog').onclick = () => showTab('log');
+  $('refreshLog').onclick = () => loadLog();
+
+  async function loadLog() {
+    if (!ready()) { logEntries = null; logError = 'Add your Worker address and password in Settings to see your log.'; renderLog(); return; }
+    if (logEntries === null) { logError = ''; $('logBody').innerHTML = '<div class="empty">Loading…</div>'; }
+    try { logEntries = (await api('GET', '/log')).entries; logError = ''; }
+    catch (e) { logError = e.message; }
+    renderLog();
+  }
+
+  function sumsByMark(lines) {
+    const t = Object.fromEntries(Object.keys(MARKS).map(k => [k, 0]));
+    for (const l of lines) if (t[l.mark] !== undefined) t[l.mark] += l.cents;
+    return t;
+  }
+
+  function renderLog() {
+    const body = $('logBody');
+    if (logError) { body.innerHTML = '<div class="empty"></div>'; body.firstChild.textContent = logError; return; }
+    if (!logEntries) return;
+    if (!logEntries.length) { body.innerHTML = '<div class="empty">Nothing saved yet. Save a receipt from the Receipts tab and it will show up here.</div>'; return; }
+
+    const months = {};
+    for (const e of logEntries) (months[e.month] ||= []).push(e);
+    const table = document.createElement('table');
+    table.innerHTML = `<tr><th>Month</th>${Object.values(MARKS).map(m => `<th style="color:${m.color}">${m.sym} ${m.pct}%</th>`).join('')}<th>Receipts</th></tr>`;
+
+    for (const month of Object.keys(months).sort().reverse()) {
+      const list = months[month].sort((a, b) => (a.date || a.savedAt).localeCompare(b.date || b.savedAt));
+      const raw = sumsByMark(list.flatMap(e => e.lines));
+      const tr = document.createElement('tr'); tr.className = 'month' + (openMonths.has(month) ? ' open' : '');
+      tr.innerHTML = `<td></td>${Object.entries(MARKS).map(([k, m]) =>
+        `<td>${fmt(applyPct(raw[k], m.pct))}<span class="raw">of ${fmt(raw[k])}</span></td>`).join('')}<td>${list.length}</td>`;
+      tr.firstChild.textContent = monthLabel(month);
+      tr.onclick = () => { openMonths.has(month) ? openMonths.delete(month) : openMonths.add(month); renderLog(); };
+      table.appendChild(tr);
+
+      if (openMonths.has(month)) {
+        const dr = document.createElement('tr'); dr.className = 'detail';
+        const td = document.createElement('td'); td.colSpan = 5;
+        const balBtn = document.createElement('button'); balBtn.className = 'small primary';
+        balBtn.textContent = balanceMonths.has(month) ? 'Hide payment balance' : 'Generate payment balance';
+        balBtn.onclick = () => { balanceMonths.has(month) ? balanceMonths.delete(month) : balanceMonths.add(month); renderLog(); };
+        td.appendChild(balBtn);
+        if (balanceMonths.has(month)) td.appendChild(balanceBox(raw, monthLabel(month)));
+        for (const e of list) {
+          const row = document.createElement('div'); row.className = 'rcpt';
+          const s = sumsByMark(e.lines);
+          row.innerHTML = `<span class="grow"></span><span class="sums"></span><button class="small">Delete</button>`;
+          row.querySelector('.grow').textContent = `${e.date || 'No date'} · ${e.store || 'Receipt'} · ${e.lines.length} line${e.lines.length === 1 ? '' : 's'}`;
+          row.querySelector('.sums').textContent = Object.entries(MARKS).filter(([k]) => s[k]).map(([k, m]) => `${m.sym} ${fmt(s[k])}`).join('  ') || 'no marked lines';
+          const del = row.querySelector('button');
+          del.onclick = async () => {
+            if (del.dataset.armed !== '1') { del.dataset.armed = '1'; del.textContent = 'Tap again to delete'; return; }
+            del.disabled = true; del.textContent = 'Deleting…';
+            try {
+              logEntries = (await api('DELETE', '/log/' + e.id)).entries;
+              for (const p of photos) if (p.entryId === e.id) { p.entryId = null; markDirty(p); }
+            } catch (err) { logError = err.message; }
+            renderLog();
+          };
+          td.appendChild(row);
+        }
+        dr.appendChild(td); table.appendChild(dr);
+      }
+    }
+    body.innerHTML = ''; body.appendChild(table);
+  }
 
   updateTotals();
 })();
